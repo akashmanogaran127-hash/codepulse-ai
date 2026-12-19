@@ -1,0 +1,18 @@
+[project]
+name = "codepulse-ai-backend"
+version = "1.0.0"
+description = "Production-grade Real-Time AI Interview & Code Review Coach API"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
