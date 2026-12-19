@@ -9,10 +9,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.logging import get_logger
 from app.core.metrics import AI_STREAM_TOKENS_TOTAL, CODE_REVIEWS_TOTAL
 from app.models import CodeReviewRecord, User
 from app.schemas.schemas import CodeReviewOut, CodeReviewRequest
-from app.services.ai_engine import generate_review_with_local_ast, resolve_provider
+from app.services.ai_engine import (
+    generate_review_with_llm,
+    generate_review_with_local_ast,
+    resolve_provider,
+)
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/reviews", tags=["Code Review Lab"])
 
@@ -59,18 +66,44 @@ async def stream_code_review(
     db: AsyncSession = Depends(get_db),
 ):
     """Server-Sent Events (SSE) endpoint streaming multi-stage AI code review & refactor diff."""
-    provider, _api_key = resolve_provider(payload.provider, payload.api_key)
+    provider, api_key = resolve_provider(payload.provider, payload.api_key)
 
     async def event_generator() -> AsyncGenerator[str, None]:
         yield _sse_event("stage", {"stage": "parsing", "label": "Parsing AST & control-flow graph...", "progress": 18})
-        await asyncio.sleep(0.22)
+        await asyncio.sleep(0.15)
 
-        yield _sse_event("stage", {"stage": "security", "label": "Scanning OWASP security patterns & secrets...", "progress": 42})
-        await asyncio.sleep(0.22)
-
-        analysis = await asyncio.to_thread(
-            generate_review_with_local_ast, payload.code, payload.language
-        )
+        used_provider = "local_ast"
+        if provider in {"openai", "gemini"} and api_key:
+            yield _sse_event(
+                "stage",
+                {"stage": "security", "label": f"Calling live {provider.upper()} security & code analyzer...", "progress": 42},
+            )
+            try:
+                analysis = await generate_review_with_llm(
+                    code=payload.code,
+                    language=payload.language,
+                    provider=provider,
+                    api_key=api_key,
+                    focus_areas=payload.focus_areas,
+                )
+                used_provider = provider
+            except Exception as exc:
+                logger.warning("llm_review_failed_fallback_ast", provider=provider, error=str(exc))
+                analysis = await asyncio.to_thread(
+                    generate_review_with_local_ast, payload.code, payload.language
+                )
+                analysis["summary"] = (
+                    f"[Live {provider} call failed — fell back to AST scan] {analysis['summary']}"
+                )
+        else:
+            yield _sse_event(
+                "stage",
+                {"stage": "security", "label": "Scanning OWASP security patterns & secrets (AST)...", "progress": 42},
+            )
+            await asyncio.sleep(0.18)
+            analysis = await asyncio.to_thread(
+                generate_review_with_local_ast, payload.code, payload.language
+            )
 
         yield _sse_event(
             "metrics",
@@ -108,7 +141,7 @@ async def stream_code_review(
             time_complexity=analysis["time_complexity"],
             space_complexity=analysis["space_complexity"],
             findings=analysis["findings"],
-            provider="local_ast" if provider == "local_coach" else provider,
+            provider=used_provider,
         )
         db.add(record)
         user.xp_points += 40

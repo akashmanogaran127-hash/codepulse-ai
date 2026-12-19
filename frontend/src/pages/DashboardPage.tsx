@@ -160,8 +160,13 @@ export const DashboardPage: React.FC = () => {
             </span>
           </div>
           <div className="h-64">
+            {data.score_trend.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+                Complete your first interview to plot your real score trend.
+              </div>
+            ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.score_trend.length ? data.score_trend : [{ date: 'Start', score: 65, title: 'Baseline' }]}>
+              <AreaChart data={data.score_trend}>
                 <defs>
                   <linearGradient id="scoreFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.38} />
@@ -189,6 +194,7 @@ export const DashboardPage: React.FC = () => {
                 />
               </AreaChart>
             </ResponsiveContainer>
+            )}
           </div>
         </div>
 

@@ -337,3 +337,90 @@ async def stream_interview_reply(
 
 def generate_review_with_local_ast(code: str, language: str) -> dict[str, Any]:
     return run_static_analysis(code, language)
+
+
+async def generate_review_with_llm(
+    code: str,
+    language: str,
+    provider: str,
+    api_key: str,
+    focus_areas: list[str] | None = None,
+) -> dict[str, Any]:
+    """Call OpenAI or Gemini for real structured JSON code review + refactored code."""
+    focus = ", ".join(focus_areas or ["bugs", "security", "performance", "clean_code"])
+    prompt = (
+        f"You are a Staff Security & Performance Engineer reviewing {language} code.\n"
+        f"Focus areas: {focus}.\n"
+        "Respond with ONLY valid JSON matching this exact schema (no markdown fences):\n"
+        "{\n"
+        '  "summary": "2-3 sentence executive summary",\n'
+        '  "quality_score": 0-100 number,\n'
+        '  "time_complexity": "e.g. O(n)",\n'
+        '  "space_complexity": "e.g. O(1)",\n'
+        '  "findings": [\n'
+        "    {\n"
+        '      "id": "short-id",\n'
+        '      "line": 1,\n'
+        '      "severity": "security|critical|warning|performance|style|info",\n'
+        '      "category": "Security|Bug|Performance|Reliability|Clean Code",\n'
+        '      "title": "concise issue title",\n'
+        '      "explanation": "why this matters in production",\n'
+        '      "suggestion": "concrete fix",\n'
+        '      "code_snippet": "exact offending line"\n'
+        "    }\n"
+        "  ],\n"
+        '  "refactored_code": "complete production-ready refactored code"\n'
+        "}\n\n"
+        f"Code to review:\n```{language}\n{code[:12000]}\n```"
+    )
+
+    raw_text = ""
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        if provider == "openai":
+            resp = await client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": settings.OPENAI_MODEL,
+                    "temperature": 0.2,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+            )
+            resp.raise_for_status()
+            raw_text = resp.json()["choices"][0]["message"]["content"]
+        elif provider == "gemini":
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{settings.GEMINI_MODEL}:generateContent?key={api_key}"
+            )
+            resp = await client.post(
+                url,
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.2,
+                        "responseMimeType": "application/json",
+                    },
+                },
+            )
+            resp.raise_for_status()
+            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            raise ValueError(f"Unsupported LLM review provider: {provider}")
+
+    # Strip optional markdown code fences if a model adds them
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+
+    parsed = json.loads(cleaned)
+    return {
+        "summary": str(parsed.get("summary", "AI review complete.")),
+        "quality_score": float(parsed.get("quality_score", 70.0)),
+        "time_complexity": str(parsed.get("time_complexity", "Unknown")),
+        "space_complexity": str(parsed.get("space_complexity", "Unknown")),
+        "findings": list(parsed.get("findings", [])),
+        "refactored_code": str(parsed.get("refactored_code", code)),
+    }

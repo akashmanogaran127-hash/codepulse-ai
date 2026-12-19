@@ -41,7 +41,7 @@ async def get_dashboard(
     avg_interview_score = (
         round(sum(s.overall_score for s in completed if s.overall_score is not None) / len(completed), 1)
         if completed
-        else 72.0
+        else 0.0
     )
     avg_review_score = (
         round(sum(r.quality_score for r in reviews) / len(reviews), 1) if reviews else 0.0
@@ -51,12 +51,12 @@ async def get_dashboard(
     total_tests = sum(s.tests_total for s in sessions)
     pass_rate = round((total_passed / total_tests) * 100, 1) if total_tests > 0 else 0.0
 
-    # Radar aggregation
+    # Radar aggregation (strictly from real user sessions — 0 if no sessions yet)
     dims = ["clarity", "correctness", "optimization", "edge_cases", "communication"]
     radar = []
     for dim in dims:
-        vals = [float((s.rubric_scores or {}).get(dim, 60)) for s in sessions]
-        avg_v = round(sum(vals) / len(vals), 1) if vals else 62.0
+        vals = [float((s.rubric_scores or {}).get(dim, 0)) for s in sessions]
+        avg_v = round(sum(vals) / len(vals), 1) if vals else 0.0
         radar.append(
             {
                 "skill": dim.replace("_", " ").title(),
@@ -93,10 +93,19 @@ async def get_dashboard(
             out.problem_track = s.problem.track
         recent_summaries.append(out)
 
-    readiness = round(
-        avg_interview_score * 0.65 + (avg_review_score if reviews else 75.0) * 0.20 + (pass_rate if total_tests else 75.0) * 0.15,
-        1,
-    )
+    # Weighted readiness computed strictly from real data available
+    weight_sum = 0.0
+    score_sum = 0.0
+    if completed:
+        score_sum += avg_interview_score * 0.65
+        weight_sum += 0.65
+    if reviews:
+        score_sum += avg_review_score * 0.20
+        weight_sum += 0.20
+    if total_tests > 0:
+        score_sum += pass_rate * 0.15
+        weight_sum += 0.15
+    readiness = round(score_sum / weight_sum, 1) if weight_sum > 0 else 0.0
 
     return DashboardAnalytics(
         readiness_score=min(99.0, readiness),

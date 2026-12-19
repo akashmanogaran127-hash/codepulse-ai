@@ -139,7 +139,7 @@ export const AuthScreen: React.FC = () => {
               className="w-full group mb-5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-semibold py-3 px-4 text-sm flex items-center justify-center gap-2 transition shadow-indigoGlow disabled:opacity-60"
             >
               <Zap className="h-4 w-4" />
-              Launch Instant Demo Workspace
+              Try Demo Workspace (Sample Data)
               <ArrowRight className="h-4 w-4 group-hover:translate-x-0.5 transition-transform" />
             </button>
 
